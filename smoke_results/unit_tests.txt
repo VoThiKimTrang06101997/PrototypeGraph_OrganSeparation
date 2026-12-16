@@ -1,0 +1,25 @@
+test_corrupt_latest_fallback (test_extensions.ExtensionTests.test_corrupt_latest_fallback) ... Resumed /tmp/tmpkhxijvnc/previous.pt: epoch=0, next_batch=1, step=1
+ok
+test_gan_and_diffusion_conservation (test_extensions.ExtensionTests.test_gan_and_diffusion_conservation) ... ok
+test_resume_exact_optimizer_rng (test_extensions.ExtensionTests.test_resume_exact_optimizer_rng) ... Resumed /tmp/tmprrnp12y9/latest.pt: epoch=0, next_batch=1, step=1
+ok
+test_layers_and_teacher (test_geometry.GeometryTests.test_layers_and_teacher) ... ok
+test_parallel_constant_cube (test_geometry.GeometryTests.test_parallel_constant_cube) ... ok
+test_student_conservation (test_geometry.GeometryTests.test_student_conservation) ... ok
+test_ablation_matrix (test_research.ResearchTests.test_ablation_matrix) ... ok
+test_all_filters_and_kd (test_research.ResearchTests.test_all_filters_and_kd) ... ok
+test_depth_and_dlt (test_research.ResearchTests.test_depth_and_dlt) ... ok
+test_equivariance_prompt_absent (test_research.ResearchTests.test_equivariance_prompt_absent) ... /mnt/data/full_upgrade/PrototypeGraph_OrganSeparation/tests/test_research.py:36: UserWarning: Converting a tensor with requires_grad=True to a scalar may lead to unexpected behavior.
+Consider using tensor.detach() first. (Triggered internally at /pytorch/torch/csrc/autograd/generated/python_variable_methods.cpp:836.)
+  loss,err=equivariance_loss(m,b['mixed'],o,kind);self.assertTrue(torch.isfinite(loss));self.assertGreaterEqual(float(err),0.)
+ok
+test_external_aggregation_and_metrics (test_research.ResearchTests.test_external_aggregation_and_metrics) ... ok
+test_patient_split_content_hash (test_research.ResearchTests.test_patient_split_content_hash) ... {'train': 8, 'val': 2, 'test': 2}
+Verify dataset fingerprint:   0%|          | 0/12 [00:00<?, ?it/s]                                                                  Verify dataset fingerprint:   0%|          | 0/12 [00:00<?, ?it/s]                                                                  ok
+test_prototype_ema_resume (test_research.ResearchTests.test_prototype_ema_resume) ... ok
+test_teacher_adapters_and_convnext (test_research.ResearchTests.test_teacher_adapters_and_convnext) ... ok
+
+----------------------------------------------------------------------
+Ran 14 tests in 2.152s
+
+OK

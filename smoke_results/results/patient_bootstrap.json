@@ -1,0 +1,62 @@
+{
+  "mae": {
+    "groups": 1,
+    "lo95": null,
+    "hi95": null
+  },
+  "named_macro_mae": {
+    "groups": 1,
+    "lo95": null,
+    "hi95": null
+  },
+  "conservation": {
+    "groups": 1,
+    "lo95": null,
+    "hi95": null
+  },
+  "heart_mae": {
+    "groups": 1,
+    "lo95": null,
+    "hi95": null
+  },
+  "lungs_mae": {
+    "groups": 1,
+    "lo95": null,
+    "hi95": null
+  },
+  "liver_mae": {
+    "groups": 1,
+    "lo95": null,
+    "hi95": null
+  },
+  "residual_mae": {
+    "groups": 1,
+    "lo95": null,
+    "hi95": null
+  },
+  "unresolved_mae": {
+    "groups": 0,
+    "lo95": null,
+    "hi95": null
+  },
+  "overlap0_mae": {
+    "groups": 1,
+    "lo95": null,
+    "hi95": null
+  },
+  "overlap1_mae": {
+    "groups": 1,
+    "lo95": null,
+    "hi95": null
+  },
+  "overlap2_mae": {
+    "groups": 1,
+    "lo95": null,
+    "hi95": null
+  },
+  "overlap3_mae": {
+    "groups": 1,
+    "lo95": null,
+    "hi95": null
+  }
+}

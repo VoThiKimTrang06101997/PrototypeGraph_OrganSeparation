@@ -1,0 +1,4 @@
+{"step": 1, "epoch": 1, "batch": 1, "noise_mse": 1.0516657829284668}
+{"step": 2, "epoch": 1, "batch": 2, "noise_mse": 1.1152666807174683}
+{"step": 3, "epoch": 1, "batch": 3, "noise_mse": 1.0832937955856323}
+{"step": 4, "epoch": 1, "batch": 4, "noise_mse": 0.991496741771698}

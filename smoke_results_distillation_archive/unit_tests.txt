@@ -1,0 +1,8 @@
+test_layers_and_teacher (test_geometry.GeometryTests.test_layers_and_teacher) ... ok
+test_parallel_constant_cube (test_geometry.GeometryTests.test_parallel_constant_cube) ... ok
+test_student_conservation (test_geometry.GeometryTests.test_student_conservation) ... ok
+
+----------------------------------------------------------------------
+Ran 3 tests in 0.048s
+
+OK

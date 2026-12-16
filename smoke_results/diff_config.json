@@ -1,0 +1,13 @@
+{
+  "stage": "diffusion",
+  "data": "22b8e05f92550b8b7d36a24c4f687e515644cf5db79c45a7f6c0e00f642bc2d5",
+  "student_sha256": "ee42861cb7de62cf6beda2534161c3e7f84f8cde4b19de2689a80337f8aa7c8b",
+  "kwargs": {
+    "c": 8,
+    "width": 16,
+    "steps": 4
+  },
+  "batch": 2,
+  "lr": 0.001,
+  "seed": 42
+}

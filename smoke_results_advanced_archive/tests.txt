@@ -1,0 +1,13 @@
+test_corrupt_latest_fallback (test_extensions.ExtensionTests.test_corrupt_latest_fallback) ... Resumed /tmp/tmpqxo2wxkb/previous.pt: epoch=0, next_batch=1, step=1
+ok
+test_gan_and_diffusion_conservation (test_extensions.ExtensionTests.test_gan_and_diffusion_conservation) ... ok
+test_resume_exact_optimizer_rng (test_extensions.ExtensionTests.test_resume_exact_optimizer_rng) ... Resumed /tmp/tmpu0cvgh6w/latest.pt: epoch=0, next_batch=1, step=1
+ok
+test_layers_and_teacher (test_geometry.GeometryTests.test_layers_and_teacher) ... ok
+test_parallel_constant_cube (test_geometry.GeometryTests.test_parallel_constant_cube) ... ok
+test_student_conservation (test_geometry.GeometryTests.test_student_conservation) ... ok
+
+----------------------------------------------------------------------
+Ran 6 tests in 0.927s
+
+OK

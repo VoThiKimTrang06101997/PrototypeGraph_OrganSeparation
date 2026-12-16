@@ -1,0 +1,6 @@
+{
+  "student_max_state_difference": 0.0,
+  "same_training_history": true,
+  "student_steps": 4,
+  "synthetic_only": true
+}

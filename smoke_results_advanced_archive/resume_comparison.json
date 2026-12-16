@@ -1,0 +1,7 @@
+{
+  "student_resume_max_parameter_difference": 0.0,
+  "student_resume_steps": 4,
+  "student_uninterrupted_steps": 4,
+  "same_history": true,
+  "scope": "CPU synthetic phantoms; CNN backbone; pyramid perceptual test substitute; no HF weights/CUDA/Drive access"
+}

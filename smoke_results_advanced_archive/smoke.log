@@ -1,0 +1,102 @@
+{'train': 4, 'val': 1, 'test': 1}
+Render subjects:   0%|          | 0/4 [00:00<?, ?it/s]Rendered toy003 views 2
+Rendered toy001 views 2
+Rendered toy002 views 2
+Rendered toy004 views 2
+Render subjects: 100%|██████████| 4/4 [00:00<00:00, 145.76it/s]
+Render subjects:   0%|          | 0/1 [00:00<?, ?it/s]Rendered toy000 views 2
+Render subjects: 100%|██████████| 1/1 [00:00<00:00, 218.29it/s]
+Render subjects:   0%|          | 0/1 [00:00<?, ?it/s]Rendered toy005 views 2
+Render subjects: 100%|██████████| 1/1 [00:00<00:00, 213.30it/s]
+Teacher 1/1:   0%|          | 0/8 [00:00<?, ?it/s]Teacher 1/1:   0%|          | 0/8 [00:00<?, ?it/s, loss=2.1789]Teacher 1/1:   0%|          | 0/8 [00:00<?, ?it/s, loss=2.1789]
+Resumed /tmp/organ_advanced_test/teacher_checkpoints/latest.pt: epoch=0, next_batch=1, step=1
+Teacher 1/1:  12%|█▎        | 1/8 [00:00<?, ?it/s]Teacher 1/1:  12%|█▎        | 1/8 [00:00<?, ?it/s, loss=2.0219]Teacher 1/1:  12%|█▎        | 1/8 [00:00<?, ?it/s, loss=1.9722]Teacher 1/1:  12%|█▎        | 1/8 [00:00<?, ?it/s, loss=2.0571]Teacher 1/1:  12%|█▎        | 1/8 [00:00<?, ?it/s, loss=1.8906]Teacher 1/1:  12%|█▎        | 1/8 [00:00<?, ?it/s, loss=1.9148]Teacher 1/1:  12%|█▎        | 1/8 [00:00<?, ?it/s, loss=1.8018]Teacher 1/1:  12%|█▎        | 1/8 [00:00<?, ?it/s, loss=1.8941]Teacher 1/1: 100%|██████████| 8/8 [00:00<00:00, 65.59it/s, loss=1.8941]Teacher 1/1: 100%|██████████| 8/8 [00:00<00:00, 65.54it/s, loss=1.8941]
+{'epoch': 1, 'loss': 1.966425508260727, 'ce': 1.1885018199682236, 'dice': 0.22207636199891567}
+Cache ray features:   0%|          | 0/4 [00:00<?, ?it/s]Cached teacher toy003
+Cached teacher toy001
+Cached teacher toy002
+Cached teacher toy004
+Cache ray features: 100%|██████████| 4/4 [00:00<00:00, 32.85it/s]Cache ray features: 100%|██████████| 4/4 [00:00<00:00, 32.79it/s]
+Student 1/1:   0%|          | 0/4 [00:00<?, ?it/s]Student 1/1:   0%|          | 0/4 [00:00<?, ?it/s, kd=1.5631, loss=0.7724]Student 1/1:   0%|          | 0/4 [00:00<?, ?it/s, kd=1.5631, loss=0.7724]
+Resumed /tmp/organ_advanced_test/full/latest.pt: epoch=0, next_batch=1, step=1
+Student 1/1:  25%|██▌       | 1/4 [00:00<?, ?it/s]Student 1/1:  25%|██▌       | 1/4 [00:00<?, ?it/s, kd=1.4999, loss=0.7660]Student 1/1:  50%|█████     | 2/4 [00:00<00:00,  7.77it/s, kd=1.4999, loss=0.7660]Student 1/1:  50%|█████     | 2/4 [00:00<00:00,  7.77it/s, kd=1.4344, loss=0.7283]Student 1/1:  50%|█████     | 2/4 [00:00<00:00,  7.77it/s, kd=1.3825, loss=0.7180]Student 1/1: 100%|██████████| 4/4 [00:00<00:00, 11.51it/s, kd=1.3825, loss=0.7180]Student 1/1: 100%|██████████| 4/4 [00:00<00:00, 10.98it/s, kd=1.3825, loss=0.7180]
+Evaluate:   0%|          | 0/1 [00:00<?, ?it/s]                                               {'epoch': 1, 'loss': 0.7461652904748917, 'supervised': 0.2021869234740734, 'kd': 1.4699698984622955, 'kd_ray': 0.30112431943416595, 'semantic': 0.861479714512825, 'graphkd': 0.022541084326803684, 'crd': 5.233316421508789, 'filterkd': 0.2760356590151787, 'protokd': 4.8643423318862915, 'equivariance': 0.003737357968930155, 'vqgan_recon': 0.4033551812171936, 'vqgan_perceptual': 0.3922904208302498, 'vqgan_codebook': 0.14254773408174515, 'vqgan_generator': 1.5970222055912018, 'vqgan_discriminator': 0.4048791201785207, 'codebook_used': 32.0, 'val_mae': 0.023634410463273525}
+Evaluate:   0%|          | 0/1 [00:00<?, ?it/s]                                               Saved /tmp/organ_advanced_test/full/best.pt
+Diffusion 1/1:   0%|          | 0/4 [00:00<?, ?it/s]Diffusion 1/1:   0%|          | 0/4 [00:00<?, ?it/s, loss=1.1147]Diffusion 1/1:   0%|          | 0/4 [00:00<?, ?it/s, loss=1.1147]
+Resumed /tmp/organ_advanced_test/diff/latest.pt: epoch=0, next_batch=1, step=1
+Diffusion 1/1:  25%|██▌       | 1/4 [00:00<?, ?it/s]Diffusion 1/1:  25%|██▌       | 1/4 [00:00<?, ?it/s, loss=1.0114]Diffusion 1/1:  25%|██▌       | 1/4 [00:00<?, ?it/s, loss=1.0154]Diffusion 1/1:  25%|██▌       | 1/4 [00:00<?, ?it/s, loss=1.0474]Diffusion 1/1: 100%|██████████| 4/4 [00:00<00:00, 49.30it/s, loss=1.0474]
+Diffusion validation:   0%|          | 0/1 [00:00<?, ?it/s]                                                           {'epoch': 1, 'noise_mse': 1.047225445508957, 'val_mae': 0.0454514492303133}
+Evaluate:   0%|          | 0/1 [00:00<?, ?it/s]                                               {
+  "patients": 1,
+  "projections": 2,
+  "conservation": 3.2192843946177163e-09,
+  "heart_brier": 0.2734585851430893,
+  "heart_coverage95": 0.9375,
+  "heart_mae": 0.016213009133934975,
+  "heart_rmse": 0.04607290029525757,
+  "heart_support_dice": 0.07339559495449066,
+  "heart_support_mae": 0.15903937071561813,
+  "liver_brier": 0.28424134850502014,
+  "liver_coverage95": 0.5669642984867096,
+  "liver_mae": 0.03285781107842922,
+  "liver_rmse": 0.10510117560625076,
+  "liver_support_dice": 0.1106753796339035,
+  "liver_support_mae": 0.3141768127679825,
+  "lungs_brier": 0.25185219943523407,
+  "lungs_coverage95": 1.0,
+  "lungs_mae": 0.012801574543118477,
+  "lungs_rmse": 0.03260831907391548,
+  "lungs_support_dice": 0.3562580645084381,
+  "lungs_support_mae": 0.067649707198143,
+  "mae": 0.024522099643945694,
+  "nonnegative_min": 0.0,
+  "overlap0_mae": 0.0023758062161505222,
+  "overlap0_pixels": 210.0,
+  "overlap1_mae": 0.0957850031554699,
+  "overlap1_pixels": 33.5,
+  "overlap2_mae": 0.132010105997324,
+  "overlap2_pixels": 11.0,
+  "overlap3_mae": 0.08556849509477615,
+  "overlap3_pixels": 1.5,
+  "residual_brier": 0.26926517486572266,
+  "residual_coverage95": 0.9327683746814728,
+  "residual_mae": 0.036215996369719505,
+  "residual_rmse": 0.10062683001160622,
+  "residual_support_dice": 0.3771750032901764,
+  "residual_support_mae": 0.15578913688659668,
+  "risk_at_0.25": 0.08077065646648407,
+  "risk_at_0.5": 0.08074972033500671,
+  "risk_at_0.75": 0.08964436501264572,
+  "risk_at_1.0": 0.08658348396420479,
+  "seconds_per_projection": 0.008728010000027098
+}
+Evaluate:   0%|          | 0/1 [00:00<?, ?it/s]                                               {
+  "patients": 1,
+  "projections": 2,
+  "conservation": 4.726317115455458e-09,
+  "heart_mae": 0.033565178513526917,
+  "heart_rmse": 0.0836123451590538,
+  "heart_support_mae": 0.12673372775316238,
+  "liver_mae": 0.0435059554874897,
+  "liver_rmse": 0.11045672371983528,
+  "liver_support_mae": 0.28978052735328674,
+  "lungs_mae": 0.028948461636900902,
+  "lungs_rmse": 0.0795230120420456,
+  "lungs_support_mae": 0.12173205986618996,
+  "mae": 0.04606495425105095,
+  "nonnegative_min": 0.0,
+  "overlap0_mae": 0.0049956056755036116,
+  "overlap0_pixels": 210.0,
+  "overlap1_mae": 0.15620753169059753,
+  "overlap1_pixels": 33.5,
+  "overlap2_mae": 0.21970205754041672,
+  "overlap2_pixels": 11.0,
+  "overlap3_mae": 0.23295311629772186,
+  "overlap3_pixels": 1.5,
+  "residual_mae": 0.07824023067951202,
+  "residual_rmse": 0.19937574863433838,
+  "residual_support_mae": 0.33663831651210785,
+  "seconds_per_projection": 0.009267984499956583,
+  "uncertainty_calibrated": false
+}
+SUCCESS

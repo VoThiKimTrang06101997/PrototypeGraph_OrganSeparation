@@ -1,0 +1,1 @@
+All outputs in this folder are from synthetic phantoms (six cases), not TotalSegmentator patients. They verify program execution only. Do not use these as manuscript results. The advanced model and simple model have different capacities; their numbers cannot isolate a KD contribution.
