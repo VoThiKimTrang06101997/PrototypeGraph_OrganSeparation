@@ -1,6 +1,6 @@
 # ProtoGraph-OrganSep — Research implementation
 
-Single-view four-source CT-derived log-attenuation separation: heart, lungs, liver, residual. Based on the supplied 27-page research proposal, especially Sections III–VII and Table XII. This implementation extends the user's original ZIP, retaining the legacy student for inference. It is not a validated clinical model or a claim that all manuscript experiments are complete.
+Single-view four-source CT-derived log-attenuation separation: heart, lungs, liver, residual. 
 
 ## Data and environment
 - TotalSegmentator Small v2.0.1: https://doi.org/10.5281/zenodo.10047263 (102 studies before screening, ~3.2 GB). Direct ZIP: https://zenodo.org/records/10047263/files/Totalsegmentator_dataset_small_v201.zip?download=1
