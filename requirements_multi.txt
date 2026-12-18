@@ -1,0 +1,13 @@
+# Keep the matching PyTorch and torchvision pair supplied by Colab.
+torch>=2.2,<3
+torchvision>=0.17
+numpy>=1.24,<3
+nibabel>=5.2,<6
+scipy>=1.10,<2
+tqdm>=4.66,<5
+matplotlib>=3.7,<4
+pandas>=2,<4
+# Needed only for the pretrained encoder / text branches.
+transformers==4.57.6
+huggingface-hub>=0.34,<1
+safetensors>=0.4
