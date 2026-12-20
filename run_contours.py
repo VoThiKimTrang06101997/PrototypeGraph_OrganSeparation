@@ -176,6 +176,8 @@ def atlas(a):
         *sorted(Path(__file__).parent.glob("organsep/contour*.py")),
         Path(__file__).parent / "organsep/ct_contours.py",
     ]
+    if a.guide:
+        src.append(Path(__file__).parent / "organsep/organ_guide.py")
     signature = digest({p.name: sha(p) for p in src})
     for sid, i, ang, p in tqdm(rows, desc="CT cases", unit="scan"):
         if not re.fullmatch(r"[a-zA-Z0-9_-][a-zA-Z0-9_.-]*", sid):
@@ -199,6 +201,10 @@ def atlas(a):
             angle=ang,
             model=model,
             volume=vol,
+            guide=a.guide,
+            guide_labels=a.labels,
+            guide_size=a.guide_size,
+            labelled_pages=a.labelled_pages,
             teacher_sha=sha(best_path(c, "teacher")) if teacher is not None else None,
             source=signature,
             input=None if model == "ct" else meta["sha256"],
@@ -261,6 +267,23 @@ def atlas(a):
             if view["rows"]:
                 csvout(root / "metrics.csv", view["rows"])
             atomic_json(root / "summary.json", view["summary"])
+        if a.guide:
+            from organsep.organ_guide import make_guide
+
+            requested = [n.strip() for n in a.labels.split(",") if n.strip()]
+            make_guide(
+                root,
+                ct,
+                view,
+                model,
+                a.window,
+                sid,
+                ang,
+                requested,
+                a.guide_size,
+                original=p.parent if model == "cached" else None,
+                export_groups=a.labelled_pages,
+            )
         paths = pages(root, ct, view, a.window, limit=a.limit)
         coverage = []
         for j, r in enumerate(ct.rows(m["enabled"])):
@@ -347,6 +370,18 @@ def main():
         action="store_true",
         help="Overlay the frozen 3D teacher directly on prepared CT slices",
     )
+    parser.add_argument(
+        "--guide",
+        action="store_true",
+        help="Export labelled CT and DRR views plus an offline explorer",
+    )
+    parser.add_argument(
+        "--labels",
+        default="",
+        help="Comma-separated display labels in manifest spelling",
+    )
+    parser.add_argument("--guide-size", type=int, choices=[1, 2, 3, 4], default=3)
+    parser.add_argument("--labelled-pages", action="store_true")
     parser.add_argument("--stride", type=int, default=1)
     parser.add_argument("--epochs", type=int, default=6)
     parser.add_argument("--lr", type=float, default=0.001)

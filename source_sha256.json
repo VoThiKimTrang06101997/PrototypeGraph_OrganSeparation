@@ -21,6 +21,11 @@
   "organsep/contour_refiner.py": "1396493b7e5592b11a8af98719455518e9c1685010ac1a0a03bd85a8e44ecfdc",
   "organsep/contour_teacher.py": "f02336069f6976d41a9e64ed89140ddb1b3f023208c8802e058fbdae164639f2",
   "organsep/ct_contours.py": "54f623117d6201efd7a5aff7fa160ffbaf43bf520a53b660f03c671732437c09",
-  "run_contours.py": "f114022ae8a7a5a2672d8a46230239802e74d843073c86fe7fd1ea9b1400a347",
-  "tests/test_contours.py": "e0f5486cdb346e3829bb1fc8bd8cdaacfcb9359d2bc867110ac03ce12b4161fa"
+  "run_contours.py": "a035dfe867e4bb376e8fcf1fb7b6d833d3417ab7627a0cafc93b4774169d9599",
+  "tests/test_contours.py": "e0f5486cdb346e3829bb1fc8bd8cdaacfcb9359d2bc867110ac03ce12b4161fa",
+  "organsep/branch_views.py": "d002dbd3d48a2a617a9081d4bf3bbf5327e5f8d4163c434588ec5aa5d965b522",
+  "organsep/organ_guide.py": "3e71069d2ce3779e5009d4ad2e2b2d4652d51ef6356f68b9b3928cdf811679e1",
+  "organsep/support_study.py": "fbdf148a060cfec36f5d20f4a2d0f3378200d45ccad562d665f3c9748c5eb880",
+  "run_inspection.py": "82f77299dcb39df1928bf9a14c0a84b98a9fa8c202f130857ae706c2aec6ce76",
+  "tests/test_inspection.py": "fd404bffce3fe75af7bccc860fff935b6109f98d7b1b65f4788922304b3f79c8"
 }

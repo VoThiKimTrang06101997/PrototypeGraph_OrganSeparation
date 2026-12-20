@@ -1,51 +1,79 @@
-# ProtoGraph-OrganSep — Research implementation
+# PrototypeGraph • Inference Explorer
 
-Single-view four-source CT-derived log-attenuation separation: heart, lungs, liver, residual. 
+The English Colab is self-contained. Open it in Google Colab and run all cells. The ZIP supports source control or a local checkout. It has the same 29 Python files as the notebook.
 
-## Data and environment
-- TotalSegmentator Small v2.0.1: https://doi.org/10.5281/zenodo.10047263 (102 studies before screening, ~3.2 GB). Direct ZIP: https://zenodo.org/records/10047263/files/Totalsegmentator_dataset_small_v201.zip?download=1
-- Existing masks, no new manual annotations. Automated occupancy and border screening are proxies for full coverage, not proof. Inspect `coverage_audit.json`/preprocessing reports and sampled cases before training. A CSV `subject,patient` mapping supplied through `--patient-map` is needed to establish patient-disjoint grouping when a patient has multiple scans. Without it, splits are scan-disjoint only.
-- CT-ORG: https://www.cancerimagingarchive.net/collection/ct-org/ ; evaluate lung/liver and aggregate unresolved heart+residual only. AMOS22: https://amos22.grand-challenge.org/ ; CT-only manifest, liver and combined remainder. Do not score unannotated organs as zero targets.
-- Python 3.10+, compatible torch/torchvision CUDA installation. Install `requirements.txt`; on Colab keep the preinstalled torch pair. Pretrained weights: https://huggingface.co/microsoft/rad-dino ; https://huggingface.co/facebook/dinov3-vits16-pretrain-lvd1689m ; https://huggingface.co/openai/clip-vit-base-patch32 . DINOv3 may require accepted terms and HF_TOKEN. Frozen pretrained weights reload from persistent HF cache; no silent random fallback. LPIPS needs VGG weights.
+## What to merge
 
-## Manuscript-to-code map
-| Research component | Implementation |
-| --- | --- |
-| C1 additive DRR benchmark | data.py / geometry.py: HU conversion, disjoint masks, cone/parallel ray integration, source sum checks, attenuation-weighted depth/contact, optional DiffDRR Siddon adapter |
-| C2 spatial teacher and KD | models.py / geometry.py / losses.py: trained compact 3D teacher, per-organ Wk adapter, same-ray weighted feature projection, global/ray/semantic/prototype/contrastive/graph/filter KD, independent CWD and MGD controls |
-| C3 prototypes and frequency | research.py: spherical K-means, train-only soft EMA bank, occupancy/empty-cluster handling, multi-positive InfoNCE, ProtoNCE, source-safe hard negatives, LL/LH/HL/HH and F0–F4 modes |
-| Organ graph and allocation | research.py / models.py: image-specific predicted support, centroid, area, depth, edge-conditioned message passing, projected overlap and 3D contact supervision, coordinate attention and exact-sum nonnegative decoding |
-| Geometry | research.py / geometry.py: detector-plane flip/rotation/scale/translation with valid support, representation and layer consistency; normalized DLT/SVD/RANSAC auxiliary geometry, not the inverse ray operator |
-| Visual features | models.py / extensions.py: U-Net-like CNN, compact randomly initialized ConvNeXt-style comparator, frozen RAD-DINO/DINOv3, continuous/quantized VQGAN + GAN/LPIPS, gated fusion, source-specific adapters |
-| Optional methods | CLIP patch/text guidance, detector point/region prompts, latent DDPM refinement, same-subject multi-view loss through coarse latent source volume (not validated CT reconstruction) |
-| Evaluation | metrics.py / protocol.py: organ and overlap MAE/RMSE, boundary/fraction error, Dice, PSNR/SSIM on fixed intensity conversion, AUROC/AUPRC, sensitivity/specificity, Brier/ECE, Gaussian NLL, coverage/risk, patient bootstrap CIs, held-out views/noise/geometry, resources, external valid-label evaluation |
-| Persistence | checkpoint.py / run.py: model/optimizer/discriminator/bank/RNG and cursor, content hashes, atomic latest/previous/epoch snapshots, progress bars, metrics and image exports |
+If your working tree already contains the CT Contours version, **replace one file and add five files**. The list is also in `changed_files.txt`.
 
-## Run order (local)
+| Action | Relative path | Purpose |
+| --- | --- | --- |
+| Replace | `run_contours.py` | Adds labelled atlas options and records display choices in a separate atlas directory |
+| Add | `run_inspection.py` | Command line for branch visualizations and validation thresholds |
+| Add | `organsep/organ_guide.py` | Labels, leader lines, CT views, DRR comparisons, per-size tables and offline viewer |
+| Add | `organsep/branch_views.py` | Channel-level prototype, VQ block, graph, latent and diffusion analysis |
+| Add | `organsep/support_study.py` | Optional global student threshold comparison with a validation lock |
+| Add | `tests/test_inspection.py` | Additional regression tests |
+
+The other 23 Python files match the uploaded CT Contours notebook exactly. All 17 Python files used by the original Research notebook also match. No training module, protocol, existing checkpoint or original model choice needs to be changed. The optional contour refinement head from the earlier notebook remains available.
+
+For a clean checkout of [PrototypeGraph_OrganSeparation](https://github.com/VoThiKimTrang06101997/PrototypeGraph_OrganSeparation) at commit `caf98b5c45cd94cd1b864c586d49ef959af66b9d`, copy **all Python files** from the ZIP into the folder containing `run.py` with paths preserved. Keep any custom README and merge your own changes first. `source_sha256.json` describes the exact Python source files. The Colab automatically checks out the base and installs the same modules. For local use, install the dependencies in `requirements_multi.txt` with a torch and torchvision combination appropriate for the hardware.
+
+## Quick use
+
 ```bash
-python run.py download --out data
-python run.py prepare --raw data/raw --out work --max-axis 112 --reject-border
-python run.py render --root work --size 128 --samples 192 --angles 0 15 -15 90
-python run.py teacher --root work --out runs/teacher.pt --epochs 10 --channels 16 --organ-adapters --save-steps 1
-python run.py cache --root work --teacher runs/teacher.pt --out work/teacher_cache
-python run.py student --root work --cache work/teacher_cache --out runs/full_rad-dino --mode full --filter-mode F4 --advanced --equivariance --prompt --multiview --backbone rad-dino --vqgan --vlm --epochs 20 --batch 1 --save-steps 1
-python run.py diffusion --root work --student runs/full_rad-dino/best.pt --out runs/full_rad-dino_diffusion --epochs 20 --batch 1 --save-steps 1
-python run.py evaluate --root work --checkpoint runs/full_rad-dino/best.pt --out results/full_rad-dino --split val
-python run.py evaluate --root work --checkpoint runs/full_rad-dino/best.pt --diffusion-checkpoint runs/full_rad-dino_diffusion/best.pt --out results/diffusion --split val
-```
-Use validation for model selection; run `--split test` and robustness/external after locking the model. `python run.py COMMAND --help` lists flags. External command example: `python run.py external --dataset ct-org --raw /path/to/ctorg --checkpoint runs/full_rad-dino/best.pt --out results/ctorg`. AMOS22 requires `--manifest` JSON (inspect `organsep/protocol.py` for format). `python run.py resources --checkpoint ... --out ...` measures runtime and approximate supported-operation FLOPs. `python run.py geometry-fit --points ... --out ...` takes paired 2D coordinates; see protocol.py. DiffDRR is optional (`pip install diffdrr`, `--backend diffdrr` with a fresh dataset directory). `deepdrr_preview.py --help` is a separate realistic simulation preview, not exact additive ground truth. Neither external renderer was executed here.
+RUN="/content/drive/MyDrive/PrototypeGraph_OrganSeperation/MultiOrgan117_Research/proposal01_small_all117_s42_pilot"
 
-## Controlled experiments
+# Recover the original six saved panels in Colab Section 7.
+# The command below adds per-channel details using the latest inference.
+python run_inspection.py branches --run "$RUN" --labels heart,kidney_left,liver
+
+# Show original and predicted outlines with a 3D teacher on prepared CT.
+python run_contours.py atlas --run "$RUN" --mode cached --scope saved --guide --teacher \
+    --labels heart,lung_upper_lobe_left,lung_upper_lobe_right --guide-size 3
+
+# Export labelled regions by anatomical group with a maximum of three per image.
+python run_contours.py atlas --run "$RUN" --guide --guide-size 3 --labelled-pages
+
+# Select an individual scan and make a new student projection.
+python run_contours.py atlas --run "$RUN" --mode student --scope one --case s0425 --view 0 --guide --labels kidney_left
+
+# Generate all trained channel details from the stored projection.
+python run_inspection.py branches --run "$RUN" --all-labels
+
+# Replay both samplers at every reverse step for up to eight labels with the recorded weights.
+python run_inspection.py branches --run "$RUN" --labels heart,kidney_left --all-steps
+
+# Optional validation-only operating-point selection and held-out comparison.
+python run_inspection.py thresholds --run "$RUN"
+```
+
+Use `--tag` to select the diagnostic output directory. Both tools default to `edges01`. The original 2D student estimates from a projection. The optional 3D teacher sees the CT. Ground-truth masks are used for scoring, choosing reference slices and display. A projection support mask cannot be mapped to a unique location in 3D.
+
+## Reading and saving outputs
+
+* `results/inspection/<tag>/last_branches.json` points to the current per-channel gallery. Each requested channel has branch estimates, prototype attention, VQ diagnostics, both denoising paths when available and a graph plot. Learned dictionary columns require an exact match to the full student checkpoint. Missing weights leave the learned matrix unavailable while retaining ID statistics. Each anatomy uses its own codebook.
+* `results/contours/<tag>/last_atlas.json` lists the active cases. Inside each case the new `guide/` directory contains `focus.png`, `ct_focus.png`, `explorer.html`, `groups.csv`, and error tables wherever applicable. Original dense plots are kept as diagnostics. Open a downloaded HTML file in a browser. It is self-contained and makes no remote requests. Keep exported medical data private.
+* `audit_by_label.csv` and `audit_by_size.csv` distinguish small silhouettes, large regions and CT masks touching a scan border. Bins are descriptive and use detector pixel counts. They are resolution dependent. `predicted_to_reference` above one indicates a larger predicted support, which alone cannot establish localization quality.
+* `results/inspection/<tag>/thresholds/` contains the optional operating-point experiment. The old scores are preserved. The rule accepts validation rows only, aggregates views by group, retains at least 90% of the original recall, requires precision no lower than baseline and no higher count MAE, and requires higher macro support Dice. This study uses the frozen full student. It has no effect on CT segmentation, branch outputs or original model selection.
+* For each projection, the first available requested label determines the CT triptych slice indices. Additional labels appear only where present in the same reference slice. CT coordinates follow the prepared RAS grid. An outline's marker lies inside its largest connected component. Every component is retained for scoring. Independent 2D supports can overlap. The aggregate overlap metric tests whether a ray encounters two or more scorable structures, irrespective of identity.
+* The six historical panels use the original preview labels. The interactive outline selector changes the contour view. The detailed notebook cell can render a different named channel across every branch. For a different image, use the predict workflow, set the split and record index, and run Section 7 again. Change the atlas scope separately when making a batch.
+* All-step replay runs the original sampler with a forward hook and checks the final layer against the saved output. The stored run used 20 reverse steps and retained five snapshots. Missing frames are never interpolated. The command refuses a new checkpoint or a materially different replay. The saved snapshot mode remains usable without replay. The original test and unseen results are unchanged.
+
+## Research interpretation
+
+The supplied validation view s0425 at 0° contains 84 scorable structures. Its support Dice was 0.2991 with boundary F1 of 0.0897. The binary overlap-region Dice was 0.8740. These metrics answer different questions. For the aorta and left autochthon, the saved pair table showed 1,342 shared reference pixels and 4,103 predicted pixels, including 2,772 extras.
+
+Inspect the full-volume teacher separately. The first saved plate reported CT Dice of 0.005 for the heart, 0.103 for the liver and 0.000 for the left kidney. The corresponding 2D support Dice values were 0.881, 0.805 and 0.109. Check the label order, orientation, valid voxel fraction, tile seams and performance by organ and border status. Verify the no-KD comparison before attributing student gains to the CT teacher.
+
+The original validation decision selected the full student. Neither denoising branch improved its original test foreground MAE. The pilot includes 13 training, two ordinary validation, one reserved calibration and three test scans. Six labels lack training positives. Treat this data as exploratory and reserve independent subjects for confirmation. No improvement is implied by the additional plotting or threshold study.
+
+## Checks
+
 ```bash
-python experiments.py --root work --cache work/teacher_cache --runs ablations --results ablation_results --groups kd filters backbones components --plan-only
-# Remove --plan-only to execute; use --select KD0 KD1 KD2 to begin, or choose a group.
+python -m unittest discover -s tests -p 'test_contours.py' -v
+python -m unittest discover -s tests -p 'test_inspection.py' -v
 ```
-KD0 no teacher; KD1 global; KD2 dense ray; KD3 + semantic; KD4 + prototype; KD5 + CRD; KD6 + graph; KD7 independent CWD/MGD extensions. Full uses KD6+F4; extra KD losses are separate controls. F0 none, F1 uniform fixed Haar DWT, F2 learned dynamic bank/shared weights, F3 graph/prototype-conditioned gates, F4 + FilterKD. Matrix includes backbone, single/multiple prototypes, random graph, continuous/quantized, prompts/text, diffusion, equivariance and multi-view ablations. Use `--run-diffusion` for diffusion in matrix. Different architectures have different parameter counts; report resources and do not claim exact capacity matching. Backbone group includes both pretrained encoders (DINOv3 access required). Component text control needs CLIP. Runs are separate and resumable. Default notebook runs only full model and diffusion; switch on extra groups explicitly.
 
-## Resume and inference
-Keep the same settings, dataset, model and output directory. Rerun notebook after reconnecting/mounting same Drive. `latest.pt` includes next batch, optimizer(s), model/buffers, RNG and history; `previous.pt` is fallback; epoch snapshots and `best.pt` are also retained. Save every optimizer step by default (`--save-steps 1`). Drive latency/storage can be expensive: use 10/50 if necessary. Only committed steps are guaranteed; a failed cloud write may cause replay. No background training or auto-reconnect. Logs and cached samples are reused with content fingerprint. FP32, no AMP scaler/scheduler. Old architecture checkpoints can be loaded for inference; `--init-checkpoint old/best.pt` starts a new run with matching tensor weights only, not old optimizer state. New architecture requires new output directory. Do not mix experiments or data changes in the same directory.
+The supplied standalone s0425 viewer uses contours recovered from the color-coded agreement panels in the uploaded notebook. Its five available display structures and archived images are for inspection. Quantitative exports in Colab use the stored arrays. Synthetic fixtures validate the software flow only.
 
-`python run.py infer --checkpoint runs/full_rad-dino/best.pt --input input.npz --out results/inference` accepts calibrated nonnegative log-attenuation (`mixed`) not arbitrary PNG X-ray brightness. The model receives only a 2D image. `evaluate` exports eight-panel images and GT/prediction/absolute-error grid, NPZ, per-view CSV, metrics and patient bootstrap. Diffusion results distinguish uncalibrated base-student uncertainty from source estimates. No guarantee diffusion improves fidelity.
-
-## Verification and remaining limitations
-`python -m unittest discover -s tests -v`: 14 passed on CPU. `smoke_results` contains a six-phantom synthetic test (16x16, one epoch), teacher/student/diffusion stop-resume, student inference and evaluation outputs. Student interrupted vs continuous run matched state exactly (max difference 0) and training history; newest teacher adapters/ConvNeXt were separately unit tested. Diffusion metrics and NPZ saved before plot generation timed out. Legacy smoke results are archived, not new results. Real NIfTI dataset training, pretrained downloads, CUDA/Drive, full ablation training, DiffDRR/DeepDRR and external/robustness runs remain unverified end-to-end. CARL-style detector consistency is an adaptation, not the original registration network. Graph contact/depth are approximations; coarse latent multi-view is auxiliary, not calibrated reconstruction. Compact ConvNeXt-style model is not canonical pretrained ConvNeXt. No TotalFM pretrained teacher. No clinical validation or demonstrated performance improvement. Check assumptions, licenses, patient grouping and coverage, and inspect outputs before drawing conclusions.
