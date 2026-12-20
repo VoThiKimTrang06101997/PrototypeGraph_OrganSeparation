@@ -1,10 +1,7 @@
 # PrototypeGraph · MultiOrgan117 research implementation
 
-This extension follows the organ separation proposal in Research Proposal_Organ(2).pdf. The main task predicts continuous additive source layers from a single simulated log-attenuation projection. The experiment compares alternatives on separate training runs. It makes no performance claim on patient radiographs.
+This extension follows the organ separation proposal in Research Proposal_Organ. The main task predicts continuous additive source layers from a single simulated log-attenuation projection. The experiment compares alternatives on separate training runs. It makes no performance claim on patient radiographs.
 
-## Start in Google Colab
-
-Open `PrototypeGraph_MultiOrgan117_Research_EN.ipynb`, choose a GPU runtime and run the notebook in order. It mounts Drive, checks out the pinned repository, installs the 17 Python files embedded in the notebook and verifies their hashes. If GitHub checkout fails, the notebook carries the eight required original files at the same revision. No ZIP upload is required.
 
 | Setting | Default and effect |
 | --- | --- |
@@ -24,7 +21,7 @@ The all-suite sweep can require dozens of independent training runs. The main mo
 
 Base repository [PrototypeGraph_OrganSeparation](https://github.com/VoThiKimTrang06101997/PrototypeGraph_OrganSeparation) at commit `caf98b5c45cd94cd1b864c586d49ef959af66b9d`.
 
-Place the contents of the ZIP at the repository root, keeping the directories. The original `run.py` and its modules stay unchanged. If an earlier MultiOrgan117 extension is present, keep a separate copy of any local edits. The entry point for this implementation is `run_multi.py`. The file `CHANGESET.csv` distinguishes new modules from files replacing the previous extension. Use Python 3.11 or later with a matching PyTorch and torchvision installation.
+The entry point for this implementation is `run_multi.py`. The file `CHANGESET.csv` distinguishes new modules from files replacing the previous extension. Use Python 3.11 or later with a matching PyTorch and torchvision installation.
 
 ```bash
 python -m pip install -r requirements_multi.txt
