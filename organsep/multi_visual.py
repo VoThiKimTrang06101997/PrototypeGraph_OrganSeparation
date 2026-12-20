@@ -12,9 +12,10 @@ import matplotlib.pyplot as plt
 from tqdm.auto import tqdm
 
 from .checkpoint import atomic_json
-from .multi_config import csvout, sha
+from .multi_auxiliary import user_prompts
+from .multi_config import csvout, digest, read, sha
 from .multi_data import getview, manifest, records, save_npz
-from .multi_eval import locked
+from .multi_eval import locked, model_signature
 from .multi_train import best_path, load_diffusion, load_student, sample_seed
 
 
@@ -154,7 +155,7 @@ def plot_layers(
 
 
 @torch.inference_mode()
-def infer(c, split="val", index=0, input_file=None):
+def infer(c, split="val", index=0, input_file=None, prompt_path=None):
     choice = locked(c)
     net = load_student(c)
     den = load_diffusion(c)
@@ -183,9 +184,17 @@ def infer(c, split="val", index=0, input_file=None):
         f"{rec[2]}°" if rec[2] is not None else "external projection"
     )
     folder = c.report / "inference" / f"{rec[0]}_view{rec[1]:03d}"
-    folder.mkdir(parents=True, exist_ok=True)
     x = x[None].to(c.device)
-    o = net(x)
+    details = read(prompt_path) if prompt_path else {}
+    if details:
+        folder = folder.with_name(folder.name + "_interactive_" + digest(details)[:10])
+    folder.mkdir(parents=True, exist_ok=True)
+    hint, absent = user_prompts(c, details, x)
+    o = net(x, hint, absent)
+    lat, latframes = None, {}
+    if c.latent:
+        latent = load_diffusion(c, "latent", net)
+        lat, latframes = latent.sample(x, o, seed, trace=True)
     ref, frames = den.sample(x, o, seed, trace=True)
 
     def arr(t):
@@ -198,7 +207,11 @@ def infer(c, split="val", index=0, input_file=None):
 
     pupil = arr(o["layers"])[0]
     refine = arr(ref)[0]
-    chosen = pupil if choice == "full" else refine
+    chosen = {
+        "full": pupil,
+        "diffusion": refine,
+        "latent": arr(lat)[0] if lat is not None else None,
+    }[choice]
     gray = arr(torch.log1p(x))[0, 0]
     gray = gray / max(gray.max(), 1e-7)
     a = o["attention"]
@@ -226,8 +239,29 @@ def infer(c, split="val", index=0, input_file=None):
         "vq_ids": ids,
         "frequency_gates": arr(o["gates"])[0],
         "student_support": arr(o["support"].sigmoid())[0],
-        "student_laplace_scale": arr(o["log_scale"].exp())[0],
+        "student_gaussian_sd": arr(o["log_scale"].exp())[0],
+        "null_probability": arr(o["null"])[0],
+        "predicted_depth": arr(o["depth"])[0],
+        "predicted_contact": arr(o["contact"].sigmoid())[0],
+        "known_absent": arr(absent)[0],
     }
+    if lat is not None:
+        out["latent"] = arr(lat)[0]
+    fitpath = c.report / "calibration" / choice / "fit.json"
+    if fitpath.exists() and not details:
+        fit = read(fitpath)
+        if fit["identity"] != model_signature(c, choice):
+            raise RuntimeError("Recalibrate changed checkpoint")
+        sd = (
+            out["student_gaussian_sd"]
+            * np.array(fit["scale"], np.float32)[:, None, None]
+        )
+        out.update(
+            calibrated_sd=sd,
+            abstain=(sd > fit["threshold"]) | ~np.asarray(fit["fitted"])[:, None, None],
+            lower95=np.maximum(chosen - 1.96 * sd, 0),
+            upper95=np.minimum(chosen + 1.96 * sd, out["mixed"]),
+        )
     if target is not None:
         out.update(target=target, valid=valid)
     if sim is not None:
@@ -263,13 +297,15 @@ def infer(c, split="val", index=0, input_file=None):
     heads = (
         ["Input"]
         + (["CLIP prompt"] if sim is not None else [])
-        + ["Organ weight", "P1", "P2", "P3", "P4", "Student"]
+        + ["Organ weight"]
+        + [f"P{j + 1}" for j in range(c.parts)]
+        + ["Student"]
     )
     fig, ax = grid(
         len(selected),
         heads,
         "Organ and part prototypes  /  " + title,
-        "Warm colors show larger weights · P1–P4 are local part assignments × pooled organ weight · CLIP scores, when shown, are relative",
+        "Warm colors show larger weights · Part maps show local assignments × pooled organ weight · CLIP scores, when shown, are relative",
     )
     for row, j in zip(ax, selected):
         label(row[0], c.names[j])
@@ -281,7 +317,7 @@ def infer(c, split="val", index=0, input_file=None):
             start += 1
         overlay(row[start], gray, spatial[j], 4)
         probs = full(o["part"][:, j])
-        for l in range(4):
+        for l in range(c.parts):
             overlay(row[start + 1 + l], gray, probs[l] * spatial[j], 2.0)
         image(row[-1], pupil[j], pupil[j].max())
     finish(fig, folder / "02_prototypes.png")
@@ -324,6 +360,43 @@ def infer(c, split="val", index=0, input_file=None):
         for a0, v in zip(row, ys):
             image(a0, v, mx)
     finish(fig, folder / "04_diffusion.png")
+    if latframes:
+        steps2 = {n: arr(frame)[0] for n, frame in latframes.items()}
+        save_npz(
+            folder / "latent_trajectory.npz",
+            **{f"step_{n:03d}": v for n, v in steps2.items()},
+        )
+        fig, ax = grid(
+            len(selected),
+            ["Student"] + [f"Step {n}" for n in steps2] + ["Selected"],
+            "Conditional latent diffusion  /  " + title,
+            "Denoised VQ latents decoded and projected to a nonnegative mixture · shared scale per row",
+        )
+        for row, j in zip(ax, selected):
+            label(row[0], c.names[j])
+            imgs = [pupil[j]] + [a0[j] for a0 in steps2.values()] + [chosen[j]]
+            for cell, img in zip(row, imgs):
+                image(cell, img, max(m.max() for m in imgs))
+        finish(fig, folder / "05_latent.png")
+    fig, ax = grid(
+        len(selected),
+        ["LL", "LH", "HL", "HH", "Support", "Layer SD", "Selected"],
+        "Frequency gates and reliability  /  " + title,
+        "Gates and support use [0, 1] · cyan contour at 0.5 support · "
+        + ("validation-scaled SD" if "calibrated_sd" in out else "raw student SD"),
+    )
+    for row, j in zip(ax, selected):
+        label(row[0], c.names[j])
+        for cell, band in zip(row, out["frequency_gates"][j]):
+            image(cell, band, 1, "viridis")
+        image(row[4], gray)
+        prob = out["student_support"][j]
+        if prob.min() < 0.5 < prob.max():
+            row[4].contour(prob, levels=[0.5], colors=["#40f1df"], linewidths=1)
+        sd = out.get("calibrated_sd", out["student_gaussian_sd"])[j]
+        image(row[5], sd, sd.max(), "magma")
+        image(row[6], chosen[j], chosen[j].max())
+    finish(fig, folder / "06_frequency_reliability.png")
     csvout(
         folder / "code_usage.csv",
         [
@@ -359,6 +432,9 @@ def infer(c, split="val", index=0, input_file=None):
         "path": str(folder),
         "choice": choice,
         "seed": seed,
+        "prompt": details,
+        "calibrated": "calibrated_sd" in out,
+        "latent_sha": sha(best_path(c, "latent")) if c.latent else None,
         "source": list(rec),
         "student_sha": sha(best_path(c, "full")),
         "diffusion_sha": sha(best_path(c, "diffusion")),

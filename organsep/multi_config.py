@@ -68,10 +68,34 @@ CORE = [
     "inferior_vena_cava",
     "urinary_bladder",
 ]
-PRESETS = {"all117": ALL, "core18": CORE}
+LOBES = [n for n in ALL if n.startswith("lung_")]
+PRESETS = {"all117": ALL, "core18": CORE, "proposal4": ["heart", "lungs", "liver"]}
 GROUP = {name: i for i, names in enumerate(FAMILIES.values()) for name in names}
 GROUP["residual"] = len(FAMILIES)
+GROUP["lungs"] = GROUP[LOBES[0]]
 DEFAULTS = dict(
+    perceptual="features",
+    semantic_npz="",
+    balance_kd=True,
+    contrast_samples=12,
+    hard_negatives=24,
+    temperature=0.12,
+    momentum=0.95,
+    min_ray=1.0e-4,
+    teacher_axis=96,
+    prompt=True,
+    equivariant=True,
+    multiview=True,
+    curriculum=True,
+    latent=True,
+    renderer="torch",
+    reserve_calibration=True,
+    gate_tv=0.002,
+    domain_map="",
+    restrict_border=False,
+    volume_side=10,
+    profile_sizes=[256, 512, 1024],
+    ensemble_runs=[],
     preset="all117",
     expected=102,
     strict_masks=True,
@@ -127,20 +151,9 @@ DEFAULTS = dict(
         "residual",
     ],
 )
-VARIANTS = {
-    "full",
-    "baseline",
-    "no_proto",
-    "no_graph",
-    "no_kd",
-    "no_vq",
-    "no_frequency",
-    "no_clip",
-    "no_vision",
-    "single_proto",
-    "no_cross",
-    "no_overlap",
-}
+from .multi_plan import ALL_STUDIES
+
+VARIANTS = set(ALL_STUDIES + ["full", "baseline"])
 
 
 def read(path):
@@ -195,6 +208,15 @@ def config(raw):
         if c.device == "auto"
         else c.device
     )
+    if (
+        c.renderer not in ("torch", "diffdrr")
+        or c.volume_side < 4
+        or c.teacher_axis < 8
+        or min(c.hard_negatives, c.contrast_samples) < 1
+        or not 0 <= c.momentum < 1
+        or c.temperature <= 0
+    ):
+        raise ValueError("Invalid study settings")
     if c.patch < 8:
         raise ValueError("Patch must be at least 8")
     if (
@@ -202,11 +224,11 @@ def config(raw):
         or c.size < 32
         or c.patch % 2
         or c.width % 4
-        or c.parts != 4
+        or c.parts not in (1, 2, 4, 8)
         or c.max_axis < 16
     ):
         raise ValueError(
-            "Use size >=32 divisible by 16, even patch size, width divisible by 4 and four spatial parts"
+            "Use size >=32 divisible by 16, even patch size, width divisible by 4 and 1/2/4/8 prototypes"
         )
     if (
         not c.angles
@@ -218,6 +240,7 @@ def config(raw):
         "cnn",
         "rad-dino",
         "dinov3",
+        "convnext",
     ):
         raise ValueError("Unknown geometry or backbone")
     if (
@@ -284,11 +307,16 @@ def config(raw):
             "variants",
             "preview_labels",
             "bootstrap",
+            "ensemble_runs",
+            "profile_sizes",
+            "domain_map",
             "patient_map",
             "absent_csv",
             "strict_masks",
         )
     }
+    if c.semantic_npz:
+        c.spec["semantic_npz"] = sha(Path(c.semantic_npz))
     c.spec.update(version=c.version, names=c.names)
     signature = c.run / "protocol.json"
     if signature.exists() and read(signature) != c.spec:

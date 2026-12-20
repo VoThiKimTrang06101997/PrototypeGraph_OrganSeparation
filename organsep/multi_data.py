@@ -19,7 +19,7 @@ from tqdm.auto import tqdm
 from .checkpoint import atomic_json
 from .data import save_npz
 from .geometry import attenuation, project
-from .multi_config import csvout, digest, read, sha
+from .multi_config import LOBES, csvout, digest, read, sha
 
 
 def rows(file):
@@ -104,7 +104,11 @@ def inventory(c, source):
             raise ValueError(f"Duplicate or invalid scan ID {sid!r}")
         files = {
             "ct": folder / "ct.nii.gz",
-            **{n: folder / "segmentations" / (n + ".nii.gz") for n in c.names[:-1]},
+            **{
+                n: folder / "segmentations" / (n + ".nii.gz")
+                for source in c.names[:-1]
+                for n in (LOBES if source == "lungs" else [source])
+            },
         }
         stamps = {name: signature(p) for name, p in files.items()}
         absent = [n for n in stamps if not stamps[n]]
@@ -159,21 +163,24 @@ def convert(c, paths, absent):
     }
     for i in sorted(range(c.k - 1), key=lambda j: c.names[j] not in priority):
         name = c.names[i]
-        if name not in paths:
+        members = LOBES if name == "lungs" else [name]
+        if any(n not in paths for n in members):
             if name in absent:
                 status[i] = "verified_absent"
             continue
-        m = nib.load(str(paths[name]))
-        if len(m.shape) != 3:
-            raise ValueError(f"Bad mask dimensionality {name}")
-        if m.shape != im.shape or not np.allclose(
-            m.affine, im.affine, rtol=1e-5, atol=1e-3
-        ):
-            m = resample_from_to(m, (im.shape, im.affine), order=0, cval=0)
-        a = np.asarray(m.dataobj)
-        if not np.isfinite(a).all():
-            raise ValueError(f"Nonfinite mask {name}")
-        mask = a > 0
+        mask = np.zeros(im.shape, bool)
+        for n in members:
+            m = nib.load(str(paths[n]))
+            if len(m.shape) != 3:
+                raise ValueError(f"Bad mask dimensionality {n}")
+            if m.shape != im.shape or not np.allclose(
+                m.affine, im.affine, rtol=1e-5, atol=1e-3
+            ):
+                m = resample_from_to(m, (im.shape, im.affine), order=0, cval=0)
+            a = np.asarray(m.dataobj)
+            if not np.isfinite(a).all():
+                raise ValueError(f"Nonfinite mask {n}")
+            mask |= a > 0
         native[i] = int(mask.sum())
         if not native[i]:
             status[i] = "verified_absent" if name in absent else "empty"
@@ -208,6 +215,8 @@ def convert(c, paths, absent):
         [s in ("visible", "border", "verified_absent") for s in status]
         + [not any(s in ("missing", "lost_on_grid") for s in status)]
     )
+    if c.restrict_border:
+        ok[:-1] &= ~np.asarray(border)
     report = dict(
         status=status,
         original_voxels=native,
@@ -318,12 +327,20 @@ def prepare(c):
                     invalidate(c, path)
                     commit_npz(path, meta, **arr)
             rep = reports[sid] = read(path.with_suffix(".json"))
-            if any(rep["voxels"][:-1]):
+            if any(np.array(rep["voxels"][:-1]) * np.array(rep["valid"][:-1])):
                 accepted[sid] = rep
     finally:
         if z:
             z.close()
     split = split_cases(c, accepted, patients)
+    dev = sorted({r["group"] for r in split.values() if r["split"] == "val"})
+    held = (
+        set(dev[: max(1, len(dev) // 3)])
+        if c.reserve_calibration and len(dev) > 1
+        else set()
+    )
+    for r in split.values():
+        r["calibration"] = r["group"] in held
     cov = []
     for s, r in reports.items():
         for i, name in enumerate(c.names[:-1]):
@@ -345,7 +362,7 @@ def prepare(c):
     counts = {
         k: np.sum(
             [
-                np.asarray(accepted[s]["voxels"]) > 0
+                (np.asarray(accepted[s]["voxels"]) > 0) & np.array(accepted[s]["valid"])
                 for s in split
                 if split[s]["split"] == k
             ],
@@ -391,10 +408,32 @@ def manifest(c):
 
 
 @torch.no_grad()
-def sparse_project(mu, labels, spacing, angle, c):
+def sparse_project(mu, labels, spacing, angle, c, attributes=None):
     """Trilinear midpoint integration matched to organsep.geometry.project.
     Accumulate each corner into its label bin without a [K,Z,Y,X] one-hot array.
     """
+    if getattr(c, "renderer", "torch") == "diffdrr":
+        channels = 1 if attributes is None else attributes.size(0) + 1
+        full = mu.new_zeros(c.k, channels, c.size, c.size)
+        for k in labels.unique().tolist():
+            w = mu * (labels == k)
+            src = (
+                w[None] if attributes is None else torch.cat((w[None], attributes * w))
+            )
+            full[k] = project(
+                src,
+                spacing,
+                angle,
+                c.size,
+                c.samples,
+                c.geometry,
+                c.chunk,
+                backend="diffdrr",
+            )
+        return full[:, 0] if attributes is None else (full[:, 0], full[:, 1:])
+    if attributes is not None:
+        attrs = attributes.flatten(1).T.contiguous()
+        extra = mu.new_zeros((c.size**2, c.k, attrs.size(1)))
     z, y, x = labels.shape
     size = c.size
     lengths = mu.new_tensor([x, y, z]) * mu.new_tensor(spacing)
@@ -451,20 +490,33 @@ def sparse_project(mu, labels, spacing, angle, c):
             for iy, wy in corners[1]:
                 for iz, wz in corners[2]:
                     p = ix + iy + iz
-                    acc.scatter_add_(1, lab[p], mu[p] * (wx * wy * wz))
+                    wgt = mu[p] * (wx * wy * wz)
+                    acc.scatter_add_(1, lab[p], wgt)
+                    if attributes is not None:
+                        extra[j : j + len(o)].scatter_add_(
+                            1,
+                            lab[p][..., None].expand(-1, -1, attrs.size(1)),
+                            attrs[p] * wgt[..., None],
+                        )
+        if attributes is not None:
+            extra[j : j + len(o)].mul_(d[:, None, None] / c.samples)
         acc.mul_(d[:, None] / c.samples)
-    return out.T.reshape(c.k, size, size).contiguous()
+    layers = out.T.reshape(c.k, size, size).contiguous()
+    if attributes is None:
+        return layers
+    return layers, extra.permute(1, 2, 0).reshape(c.k, -1, size, size)
 
 
 def records(c, split):
     ds = manifest(c)["cases"]
-    key = "test" if split == "unseen" else split
+    key = "test" if split == "unseen" else ("val" if split == "calibration" else split)
+    is_cal = split == "calibration" and any(r.get("calibration") for r in ds.values())
     angles = c.unseen if split == "unseen" else c.angles
     start = len(c.angles) if split == "unseen" else 0
     return [
         (s, i, a)
         for s, r in ds.items()
-        if r["split"] == key
+        if r["split"] == key and r.get("calibration", False) == is_cal
         for i, a in enumerate(angles, start)
     ]
 
@@ -519,6 +571,8 @@ def volume(c, s):
 def render(c):
     m = manifest(c)
     total = sum(len(records(c, split)) for split in ("train", "val", "test", "unseen"))
+    if any(r.get("calibration") for r in m["cases"].values()):
+        total += len(records(c, "calibration"))
     with tqdm(total=total, desc="DRR views", unit="view") as bar:
         for s, item in m["cases"].items():
             angles = c.angles + (c.unseen if item["split"] == "test" else [])
@@ -539,6 +593,7 @@ def render(c):
                         samples=c.samples,
                         geometry=c.geometry,
                         chunk=c.chunk,
+                        backend=c.renderer,
                     )
                     error = (y.sum(0) - mix[0]).abs().max().item()
                     if (
@@ -588,4 +643,5 @@ def getview(c, rec):
             "y": torch.from_numpy(y.reshape(c.k, c.size, c.size)),
             "x": torch.from_numpy(f["mixed"]),
             "valid": torch.from_numpy(f["valid"]),
+            "angle": torch.tensor(float(a)),
         }

@@ -1,0 +1,7 @@
+{
+  "prompts": [
+    {"label": "heart", "point": [120, 120]},
+    {"label": "liver", "box": [80, 135, 138, 194]}
+  ],
+  "absent": []
+}

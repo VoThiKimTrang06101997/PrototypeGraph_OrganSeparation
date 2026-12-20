@@ -1,0 +1,18 @@
+path,action_on_base,action_after_MultiOrgan117,purpose
+organsep/multi_auxiliary.py,add,add,"Point and box cues, detector equivariance, Jacobian and cross-view losses"
+organsep/multi_benchmark.py,add,add,"Physics audit, shifts, external CT, DLT, profiling and paired prompt tests"
+organsep/multi_calibration.py,add,add,"Validation scaling, abstention, reliability, risk and ensemble"
+organsep/multi_components.py,add,add,"CT adapters, centroids, frequency gates, graph and ConvNeXt"
+organsep/multi_config.py,add,replace,"Protocol identity, labels and presets"
+organsep/multi_data.py,add,replace,"CT audit, sparse projection and per-ray attributes"
+organsep/multi_eval.py,add,replace,"Locked selection, group metrics, aggregate and paired comparisons"
+organsep/multi_latent.py,add,add,"Conditional latent diffusion, sampling and source projection"
+organsep/multi_losses.py,add,replace,"Loss composition, GAN, VQ and curriculum"
+organsep/multi_model.py,add,replace,"Student, adapters, image and source codecs and bounded DDIM"
+organsep/multi_objectives.py,add,add,"Contrast, clustering and KD losses"
+organsep/multi_plan.py,add,add,Controlled comparisons and duplicate handling
+organsep/multi_train.py,add,replace,"Train-only teacher transfer, optimization, resume and model loading"
+organsep/multi_visual.py,add,replace,"Heatmaps, source layers, uncertainty and sampling figures"
+run_multi.py,add,replace,CLI orchestrator
+tests/test_multi.py,add,replace,Core and end-to-end regression tests
+tests/test_multi_research.py,add,add,Method and protocol regression tests

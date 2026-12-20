@@ -156,6 +156,8 @@ class Tests(unittest.TestCase):
                 torch.testing.assert_close(pred.sum(1, keepdim=True), x)
 
     def test_end_to_end(self):
+        from organsep.multi_benchmark import audit, robustness
+        from organsep.multi_calibration import calibrate
         from organsep.multi_eval import select_model, test
         from organsep.multi_visual import infer
 
@@ -185,7 +187,7 @@ class Tests(unittest.TestCase):
                 torch.testing.assert_close(
                     b["y"].sum(0), b["x"][0], atol=1e-4, rtol=1e-4
                 )
-            for stage in ("teacher", "student", "diffusion"):
+            for stage in ("teacher", "student", "diffusion", "latent"):
                 train(c, stage, stop_after=1)
                 train(c, stage)
                 if stage == "teacher":
@@ -204,6 +206,9 @@ class Tests(unittest.TestCase):
             new = torch.load(path / "best.pt", weights_only=True)["model"]
             self.assertTrue(all(torch.equal(gold[k], new[k]) for k in gold))
             select_model(c)
+            audit(c)
+            calibrate(c)
+            robustness(c)
             test(c)
             infer(c, "val", 0, None)
             self.assertTrue((c.report / "selection.json").exists())

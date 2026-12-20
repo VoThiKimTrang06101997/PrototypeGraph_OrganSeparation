@@ -11,8 +11,9 @@ from tqdm.auto import tqdm
 
 from .checkpoint import atomic_json
 from .extensions import display
-from .multi_config import csvout, digest, read, sha
+from .multi_config import LOBES, csvout, digest, read, sha
 from .multi_data import getview, manifest, records
+from .multi_latent import PARENTS
 from .multi_train import batch, best_path, load_diffusion, load_student, sample_seed
 
 
@@ -55,12 +56,14 @@ def ssim(x, y):
 
 
 @torch.no_grad()
-def view_metrics(c, b, o, pred, refined):
+def view_metrics(c, b, o, pred, refined, opt=None):
     gt = b["y"][0]
     x = b["x"][0]
     y = pred[0]
     valid = b["valid"][0]
-    if not torch.isfinite(y).all() or y.min() < -1e-6:
+    if not torch.isfinite(y).all() or (
+        y.min() < -1e-6 and (opt is None or opt.decoder != "direct")
+    ):
         raise ValueError("Invalid layer values")
     error = (y - gt).abs()
     support = gt > 1e-4
@@ -73,6 +76,25 @@ def view_metrics(c, b, o, pred, refined):
         "overlap_fg_mae": masked(error, support & (multi >= 2)),
         "fraction_mae": masked(error / x.clamp_min(1e-6), x > 1e-4),
     }
+    halo = F.max_pool2d(support.float(), 5, 1, 2) > 0
+    boundary = halo & (-F.max_pool2d(-support.float(), 5, 1, 2) < 1)
+    data["boundary_mae"] = masked(error, boundary)
+    data["outside_mae"] = masked(error, ~support & (x > 1e-4))
+    data["relative_l1"] = error.sum((-2, -1)) / gt.sum((-2, -1)).clamp_min(1e-6)
+    data["relative_l1"][~support.any((1, 2))] = torch.nan
+    for level, where in (
+        ("0", multi == 0),
+        ("1", multi == 1),
+        ("2", multi == 2),
+        ("3", multi == 3),
+        ("4plus", multi >= 4),
+    ):
+        data["bin_" + level + "_mae"] = masked(error, where & (x > 1e-4))
+    if "gates" in o:
+        gates = o["gates"][0]
+        for band, values in zip(["LL", "LH", "HL", "HH"], gates.unbind(1)):
+            data["mean_" + band] = values.mean((-2, -1))
+        data["entropy"] = -(gates * gates.clamp_min(1e-7).log()).sum(1).mean((-2, -1))
     # Measure the estimated layer itself for *both* variants, using one threshold.
     binary = y > 1e-4
     data["layer_dice"] = (
@@ -83,7 +105,7 @@ def view_metrics(c, b, o, pred, refined):
     aa, bb = display(y), display(gt)
     data["psnr"] = -10 * torch.log10((aa - bb).square().mean((-1, -2)).clamp_min(1e-12))
     data["ssim"] = torch.cat([ssim(p, q) for p, q in zip(aa.split(16), bb.split(16))])
-    if not refined:
+    if not refined and (opt is None or opt.presence):
         prob = o["support"][0].sigmoid()
         hard = prob >= 0.5
         data["support_dice"] = (
@@ -92,9 +114,11 @@ def view_metrics(c, b, o, pred, refined):
             / (hard.sum((-1, -2)) + support.sum((-1, -2))).clamp_min(1)
         )
         data["brier"] = (prob - support.float()).square().mean((-1, -2))
+    if not refined and (opt is None or opt.uncertainty):
         scale = o["log_scale"][0].exp()
-        data["coverage95"] = masked(
-            (error / x.clamp_min(1e-6) <= -np.log(0.05) * scale).float(), support
+        data["raw_coverage95"] = masked((error <= 1.96 * scale).float(), support)
+        data["raw_nll"] = masked(
+            0.5 * ((error / scale) ** 2 + 2 * scale.log() + 1.837877), x > 1e-4
         )
     values = torch.stack(list(data.values()), 1).cpu().numpy()
     rows = []
@@ -119,11 +143,36 @@ def view_metrics(c, b, o, pred, refined):
         stats[f"overlap_{level}_mae"] = (
             float(error[:-1][area].mean()) if area.any() else None
         )
+    # Fully observable tri-organ projections only. Unresolved attenuation is
+    # the sum of all other channels, including the explicit residual.
+    sources = [["heart"], ["lungs"] if "lungs" in c.names else LOBES, ["liver"]]
+    indices = [[c.names.index(n) for n in names] for names in sources]
+    tri_ok = bool(valid[sum(indices, [])].all())
+
+    def tri(arr):
+        return torch.stack([arr[idx].sum(0) for idx in indices])
+
+    tri_y, tri_gt = tri(y), tri(gt)
+    others = [i for i in range(len(c.names)) if i not in sum(indices, [])]
+    tri_error = (tri_y - tri_gt).abs()
+    stats["trio_observed"] = int(tri_ok)
+    stats["trio_unresolved_mae"] = (
+        float((y[others].sum(0) - gt[others].sum(0)).abs().mean()) if tri_ok else None
+    )
+    count = (tri_gt > 1e-4).sum(0)
+    for n in range(4):
+        where = (count == n) & (x[0] > 1e-4)
+        stats[f"trio_n{n}_pixels"] = int(where.sum()) if tri_ok else None
+        stats[f"trio_n{n}_mae"] = (
+            float(tri_error[:, where].mean()) if tri_ok and where.any() else None
+        )
+    for j, name in enumerate(["heart", "lungs", "liver"]):
+        stats[f"trio_{name}_mae"] = float(tri_error[j].mean()) if tri_ok else None
     return {"global": stats, "organs": rows}
 
 
 def model_signature(c, variant):
-    names = ["full", "diffusion"] if variant == "diffusion" else [variant]
+    names = [PARENTS[variant], variant] if variant in PARENTS else [variant]
     return digest([manifest(c)["id"], *[sha(best_path(c, n)) for n in names]])
 
 
@@ -135,7 +184,7 @@ def evaluate(c, variant, split):
     sig = model_signature(c, variant)
     m = manifest(c)
     data = records(c, split)
-    refined = variant == "diffusion"
+    refined = variant in PARENTS
     net = den = None
     group_values = defaultdict(list)
     organs = defaultdict(lambda: defaultdict(list))
@@ -153,9 +202,9 @@ def evaluate(c, variant, split):
                 r = {}
             if r.get("identity") != sig:
                 if net is None:
-                    net = load_student(c, "full" if refined else variant)
+                    net = load_student(c, PARENTS.get(variant, variant))
                     if refined:
-                        den = load_diffusion(c)
+                        den = load_diffusion(c, variant, net)
                 b = batch([getview(c, rec)], c.device)
                 o = net(b["x"])
                 pred = (
@@ -163,7 +212,7 @@ def evaluate(c, variant, split):
                     if refined
                     else o["layers"]
                 )
-                r = view_metrics(c, b, o, pred, refined)
+                r = view_metrics(c, b, o, pred, refined, net.opt)
                 r.update(identity=sig, subject=s, group=group, angle=a)
                 atomic_json(path, r)
             group_values[group].append(r["global"])
@@ -215,20 +264,24 @@ def evaluate(c, variant, split):
 def select_model(c):
     """Lock on validation only. No test result or per-test label informs the choice."""
     a = evaluate(c, "full", "val")
-    d = evaluate(c, "diffusion", "val")
-    better = d["fg_mae"] < a["fg_mae"] and d["mae"] <= a["mae"]
-    if a["overlap_fg_mae"] is not None:
-        better = (
-            better
-            and d["overlap_fg_mae"] is not None
-            and d["overlap_fg_mae"] <= a["overlap_fg_mae"]
-        )
-    choice = "diffusion" if better else "full"
+    metrics = {"full": a}
+    choice = "full"
+    for name in ["diffusion"] + (["latent"] if c.latent else []):
+        d = metrics[name] = evaluate(c, name, "val")
+        better = d["fg_mae"] < metrics[choice]["fg_mae"] and d["mae"] <= a["mae"]
+        if a["overlap_fg_mae"] is not None:
+            better = (
+                better
+                and d["overlap_fg_mae"] is not None
+                and d["overlap_fg_mae"] <= a["overlap_fg_mae"]
+            )
+        if better:
+            choice = name
     out = {
         "choice": choice,
-        "rule": "Lower validation foreground MAE, no increase in macro MAE or available overlap MAE",
-        "full": a,
-        "diffusion": d,
+        "rule": "Lowest validation foreground MAE, no increase in macro MAE or available overlap MAE versus full",
+        "candidates": list(metrics),
+        **metrics,
     }
     atomic_json(c.report / "selection.json", out)
     print("Locked model:", choice)
@@ -237,18 +290,21 @@ def select_model(c):
 
 def locked(c):
     s = read(c.report / "selection.json")
-    for name in ("full", "diffusion"):
+    for name in s["candidates"]:
         if model_signature(c, name) != s[name]["identity"]:
             raise RuntimeError("Checkpoint changed. Run selection before the test.")
     return s["choice"]
 
 
 def test(c, variant=None):
-    name = locked(c) if variant is None else variant
+    if variant is None:
+        locked(c)
+        variants = read(c.report / "selection.json")["candidates"]
+    else:
+        variants = [variant]
     for split in ("test", "unseen"):
-        evaluate(c, name, split)
-        if name == "diffusion":
-            evaluate(c, "full", split)
+        for v in variants:
+            evaluate(c, v, split)
 
 
 def compare(c):
@@ -262,7 +318,9 @@ def compare(c):
                 return {r["group"]: r for r in csv.DictReader(f)}
 
         full = group_file("full")
-        for name in dict.fromkeys(["full", choice, *c.variants]):
+        for name in dict.fromkeys(
+            ["full", choice, "latent", "diffusion", "B11", *c.variants]
+        ):
             summary = c.report / name / split / "summary.json"
             if not summary.exists():
                 continue
@@ -291,6 +349,20 @@ def compare(c):
                             "psnr",
                         )
                     },
+                    trainable=read(c.ck / name / "config.json")["trainable"],
+                    training_seconds_excluding_saves=sum(
+                        x.get("step_seconds", 0.0)
+                        for x in read(c.ck / name / "history.json")
+                    )
+                    * int(np.ceil(len(records(c, "train")) / c.batch)),
+                    peak_train_mib=max(
+                        (
+                            x.get("peak_mib", 0.0)
+                            for x in read(c.ck / name / "history.json")
+                        ),
+                        default=0.0,
+                    )
+                    or None,
                     paired_fg_delta_vs_full=mean(diff),
                     lower95=lo,
                     upper95=hi,

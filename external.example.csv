@@ -1,0 +1,3 @@
+dataset,subject,group,modality,ct,label
+CT-ORG,case001,ct_anon01,CT,/data/ct-org/volume-0.nii.gz,/data/ct-org/labels-0.nii.gz
+AMOS22,case002,amos_anon02,CT,/data/amos/imagesTr/amos_0001.nii.gz,/data/amos/labelsTr/amos_0001.nii.gz

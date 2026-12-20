@@ -8,7 +8,9 @@ from torch import nn
 
 from .extensions import CLIP_ID, VQGAN, FrozenVision, display
 from .models import Teacher3D, block
+from .multi_components import Bands, Centroids, ConvNeXtFeatures, OrganHead, Relations
 from .multi_config import FAMILIES, GROUP
+from .multi_plan import methods
 
 
 def up(a, hw):
@@ -17,7 +19,7 @@ def up(a, hw):
 
 def teacher_model(c):
     net = Teacher3D(c.width)
-    net.head = nn.Conv3d(c.width, c.k, 1)
+    net.head = OrganHead(c.k, c.width)
     return net
 
 
@@ -86,9 +88,17 @@ class OrganVQ(nn.Module):
         self.book = nn.Parameter(torch.randn(k, codes, dim) * 0.15)
         self.k = k
 
-    def forward(self, x):
+    def encode(self, x):
         b, k, h, w = x.shape
-        z = self.encoder(x.reshape(b * k, 1, h, w))
+        return self.encoder(x.reshape(b * k, 1, h, w)).reshape(b, k, -1, h // 4, w // 4)
+
+    def decode(self, z):
+        b, k, d, a, t = z.shape
+        return self.decoder(z.flatten(0, 1)).reshape(b, k, a * 4, t * 4)
+
+    def quantize(self, z):
+        b, k = z.shape[:2]
+        z = z.flatten(0, 1)
         _, d, a, t = z.shape
         flat = z.reshape(b, k, d, a * t).permute(1, 0, 3, 2).reshape(k, -1, d)
         dist = (
@@ -111,178 +121,261 @@ class OrganVQ(nn.Module):
             .permute(1, 0, 4, 2, 3)
             .reshape_as(z)
         )
-        rec = self.decoder(value).reshape(b, k, h, w)
-        return rec, loss, ids.reshape(k, b, a, t).transpose(0, 1)
+        return value.unflatten(0, (b, k)), loss, ids.reshape(k, b, a, t).transpose(0, 1)
+
+    def forward(self, x, hybrid=True):
+        z = self.encode(x)
+        q, loss, ids = self.quantize(z)
+        if not hybrid:
+            q = z
+        return self.decode(q), loss, ids, z, q
 
 
 class MultiStudent(nn.Module):
-    """U-Net with family/organ/part prototypes and image-dependent cross-organ attention."""
+    """At deployment the only required input is a single calibrated projection."""
 
     def __init__(self, c, enabled, variant="full", revisions=None):
         super().__init__()
-        k, d = c.k, c.width
         self.variant = variant
+        self.opt = a = methods(c)[variant]
+        k, d = c.k, c.width
         self.k = k
-        self.use_kd = variant not in ("baseline", "no_kd")
-        self.use_graph = variant not in ("baseline", "no_graph")
-        self.use_proto = variant not in ("baseline", "no_proto")
-        self.npart = 1 if variant == "single_proto" else c.parts
+        self.use_kd = bool(a.kd)
+        self.npart = a.protos
         self.register_buffer("enabled", torch.tensor(enabled, dtype=torch.bool))
         self.register_buffer("family", torch.tensor([GROUP[n] for n in c.names]))
         self.enc = block(2, 1, d)
-        self.mid = block(2, d, 2 * d)
-        self.bottleneck = block(2, 2 * d, d)
+        self.mid = block(2, d, d * 2)
+        self.bottleneck = block(2, d * 2, d)
         self.d2 = block(2, 3 * d, d)
         self.d1 = block(2, 2 * d, d)
         self.out = nn.Conv2d(d, 3 * k, 1)
         self.spatial = nn.Conv2d(d, k, 1)
         self.presence = nn.Linear(d, k)
-        self.kd_map = nn.Conv2d(d, d, 1) if self.use_kd else None
         self.query = nn.Parameter(torch.randn(k, d) * 0.15)
-        if self.use_proto:
-            self.parents = nn.Parameter(torch.randn(len(FAMILIES) + 1, d) * 0.08)
-            self.parts = nn.Parameter(torch.randn(k, self.npart, d) * 0.12)
-        if self.use_graph:
-            self.node = nn.Sequential(
-                nn.Linear(2 * d + 3, d), nn.LayerNorm(d), nn.SiLU()
+        self.coord = nn.Conv2d(d, k, 1)
+        if a.decoder == "matched":
+            # Match the B7 parameter budget to the nearest whole pointwise channel.
+            with torch.random.fork_rng(devices=[]):
+                reference = MultiStudent(c, enabled, "B7")
+            budget = sum(p.numel() for p in reference.parameters()) - sum(
+                p.numel() for p in self.parameters()
             )
-            self.qkv = nn.Linear(d, 3 * d)
-            self.update = nn.Linear(d, d)
-        self.freq = variant not in ("baseline", "no_frequency")
-        if self.freq:
-            self.gates = nn.Linear(d, 4)
-            self.register_buffer(
-                "haar",
-                torch.tensor(
-                    [
-                        [[1.0, 1.0], [1.0, 1.0]],
-                        [[1.0, -1.0], [1.0, -1.0]],
-                        [[1.0, 1.0], [-1.0, -1.0]],
-                        [[1.0, -1.0], [-1.0, 1.0]],
-                    ]
-                )[:, None]
-                / 2,
+            hidden = max(1, round((budget - d) / (2 * d + 1)))
+            self.capacity = nn.Sequential(
+                nn.Conv2d(d, hidden, 1), nn.SiLU(), nn.Conv2d(hidden, d, 1)
+            )
+        if a.decoder == "robust":
+            self.correction = nn.Conv2d(d, 1, 1)
+        if a.protos:
+            self.parents = nn.Parameter(torch.randn(len(FAMILIES) + 1, d) * 0.08)
+            self.parts = nn.Parameter(torch.randn(k, a.protos, d) * 0.1)
+            self.bank = Centroids(k, a.protos, d, c.momentum)
+        if a.contrast:
+            self.semantic = nn.Linear(d, d)
+            self.identity = nn.Linear(d, d)
+        if a.graph != "off":
+            self.relations = Relations(k, d, a.graph, a.overlap)
+        if a.frequency:
+            self.bands = Bands(d, a.frequency)
+        if a.prompt:
+            self.prompt_encoder = nn.Sequential(
+                nn.Conv2d(1, d, 3, padding=1), nn.SiLU(), nn.Conv2d(d, 1, 1, bias=False)
+            )
+        if self.use_kd:
+            self.kd_map = nn.Conv2d(d, d, 1)
+            self.adapter = nn.Linear(d, d)
+            self.filter_map = nn.Linear(d, d)
+            if a.kd >= 4 and a.protos:
+                self.teacher_bank = Centroids(k, a.protos, d, c.momentum)
+            if a.extra == "mgd":
+                self.generator = block(2, d, d)
+        if a.deform:
+            self.field = nn.Conv2d(d, 2, 3, padding=1)
+        if a.multiview:
+            self.side = c.volume_side
+            self.lift = nn.Sequential(
+                nn.Linear(2 * d + 2, d * 2), nn.SiLU(), nn.Linear(d * 2, self.side**3)
             )
         rev = revisions or {}
         self.vision = (
-            FrozenVision(c.backbone, d, rev.get("vision", c.vision_revision))
-            if c.backbone != "cnn" and variant not in ("baseline", "no_vision")
+            ConvNeXtFeatures(d)
+            if a.vision == "convnext"
+            else FrozenVision(a.vision, d, rev.get("vision", c.vision_revision))
+            if a.vision != "cnn"
             else None
         )
         self.vlm = (
             AnatomyText(c.names, d, rev.get("clip", c.clip_revision))
-            if c.clip and variant not in ("baseline", "no_clip")
+            if a.text
             else None
         )
-        self.codec = (
-            OrganVQ(k, c.codes) if variant not in ("no_vq", "baseline") else None
-        )
+        self.codec = OrganVQ(k, c.codes) if a.vq != "off" else None
+        if self.codec is not None:
+            self.fuse = nn.Conv2d(16, 1, 1)
+            self.image_codec = VQGAN(c=8, n_codes=c.codes)
+            self.hybrid = nn.Conv2d(16, d, 1)
         self.revisions = {
             "vision": getattr(self.vision, "resolved_revision", None),
             "clip": getattr(self.vlm, "resolved_revision", None),
         }
 
-    def forward(self, x):
+    def latent_volume(self, o, angle):
+        t = torch.deg2rad(angle)
+        pose = torch.stack([t.sin(), t.cos()], -1)[:, None].expand(-1, self.k, -1)
+        z = self.lift(torch.cat([o["pool"], o["nodes"], pose], -1))
+        return (
+            F.softplus(z.reshape(len(z), self.k, self.side, self.side, self.side) - 4)
+            * o["alive"][:, :, None, None, None]
+        )
+
+    def forward(self, x, prompts=None, known_absent=None, progress=1.0):
         b, _, h, w = x.shape
-        gray = torch.log1p(x) / 3
+        a = self.opt
+
+        def phase(start):
+            return min(1.0, max(0.0, (progress - start) / 0.12)) if a.stage else 1.0
+
+        alive = self.enabled[None].expand(b, -1)
+        if known_absent is not None:
+            if known_absent.shape != alive.shape or known_absent[:, -1].any():
+                raise ValueError(
+                    "Use [batch, sources] absence flags and keep residual available"
+                )
+            alive = alive & ~known_absent.bool()
+        gray = torch.log1p(x.clamp_min(0)) / 3
         e = self.enc(gray)
         mid = self.mid(F.avg_pool2d(e, 2))
         z = self.bottleneck(F.avg_pool2d(mid, 2))
         hw = z.shape[-2:]
         if self.vision is not None:
             z = z + self.vision(x, hw)
+        if a.decoder == "matched":
+            z = z + self.capacity(z)
+        r = {}
+        if self.codec is not None:
+            mixed = display(x)
+            ze = self.image_codec.encode(mixed)
+            if a.vq == "hybrid":
+                zq, loss, ids = self.image_codec.quantize(ze)
+                r["mixed_codes"] = ids
+            else:
+                zq, loss = ze, ze.new_zeros(())
+            r["mixed_commit"] = loss
+            r["mixed_recon"] = self.image_codec.decode(zq, (h, w))
+            z = z + 0.25 * phase(0.08) * self.hybrid(torch.cat((ze, zq), 1))
         dec = self.d2(torch.cat([mid, up(z, mid.shape[-2:])], 1))
         fine = self.d1(torch.cat([e, up(dec, (h, w))], 1))
         raw, support, scale = self.out(fine).chunk(3, 1)
         presence = self.presence(z.mean((-2, -1)))
         loc = self.spatial(z)
-        result = {}
-        if self.variant != "baseline":
-            q = self.query
-            nz = F.normalize(z, dim=1)
-            if self.vlm is not None:
-                text, sim = self.vlm(x, hw)
-                q = q + 0.15 * text
-                loc = loc + 0.5 * sim
-                result["text"] = sim
-            if self.use_proto:
-                q = q + self.parents[self.family]
-                bank = F.normalize(q[:, None] + self.parts, dim=-1)
-                scores = 8 * torch.einsum("kmd,bdij->bkmij", bank, nz)
-                part = scores.softmax(2)
-                loc = loc + 0.25 * (part * scores).sum(2)
-                result.update(part=part, part_logits=scores, bank=bank)
-            weights = loc.sigmoid() * self.enabled[None, :, None, None]
-            flat = weights.flatten(2)
-            area = flat.sum(2, keepdim=True).clamp_min(1e-6)
-            pool_weights = flat / area
-            result["attention"] = pool_weights.view_as(loc)
-            pooled = torch.bmm(pool_weights, z.flatten(2).transpose(1, 2))
-            context = q[None].expand(b, -1, -1)
-            if self.use_graph:
-                yy, xx = torch.meshgrid(
-                    torch.linspace(-1, 1, hw[0], device=x.device),
-                    torch.linspace(-1, 1, hw[1], device=x.device),
-                    indexing="ij",
+        q = self.query
+        nz = F.normalize(z, dim=1)
+        r.update(features=z, alive=alive)
+        if self.vlm is not None:
+            text, sim = self.vlm(x, hw)
+            q = q + 0.15 * text
+            loc = loc + 0.5 * sim
+            r["text"] = sim
+        if prompts is not None:
+            if not a.prompt or prompts.shape != (b, self.k, h, w):
+                raise ValueError("Unexpected prompt shape or inactive branch")
+            p = up(prompts, hw).flatten(0, 1)[:, None]
+            enc = self.prompt_encoder(p) - self.prompt_encoder(torch.zeros_like(p))
+            loc = loc + (enc + p).reshape_as(loc)
+        if a.protos:
+            q = q + self.parents[self.family]
+            bank = F.normalize(q[:, None] + self.parts, dim=-1)
+            if a.ema:
+                bank = F.normalize(
+                    bank + 0.65 * self.bank.centers.detach().clone(), dim=-1
                 )
-                cent = (flat / area) @ torch.stack((xx.ravel(), yy.ravel()), 1)
-                nodes = self.node(
-                    torch.cat((pooled, context, cent, area / flat.size(-1)), 2)
-                )
-                inter = torch.bmm(flat, flat.transpose(1, 2))
-                iou = inter / (area + area.transpose(1, 2) - inter).clamp_min(1e-6)
-                qa, ka, val = self.qkv(nodes).chunk(3, -1)
-                edges = torch.bmm(qa, ka.transpose(1, 2)) / math.sqrt(z.size(1))
-                if self.variant == "no_cross":
-                    edges = torch.zeros_like(edges)
-                if self.variant != "no_overlap":
-                    edges = edges + torch.log1p(10 * iou)
-                mask = (
-                    torch.eye(self.k, device=x.device, dtype=torch.bool)[None]
-                    | ~self.enabled[None, None, :]
-                )
-                alpha = edges.masked_fill(mask, -1e4).softmax(-1)
-                context = context + self.update(torch.bmm(alpha, val))
-                result.update(graph=alpha * self.enabled[None, :, None], overlap=iou)
-            loc = loc + 3 * torch.einsum(
+            scores = 8 * torch.einsum("kmd,bdij->bkmij", bank, nz)
+            part = scores.softmax(2)
+            loc = loc + phase(0.08) * 0.25 * (part * scores).sum(2)
+            r.update(part=part, part_logits=scores, bank=bank)
+        if a.presence:
+            loc = loc + 0.5 * (
+                self.coord(z.mean(2, keepdim=True))
+                + self.coord(z.mean(3, keepdim=True))
+            )
+        weights = loc.sigmoid() * alive[:, :, None, None]
+        flat = weights.flatten(2)
+        att = flat / flat.sum(-1, keepdim=True).clamp_min(1e-6)
+        pool = att @ z.flatten(2).transpose(1, 2)
+        context = q[None].expand(b, -1, -1)
+        if a.protos:
+            summary = (part * att.reshape_as(loc)[:, :, None]).sum((-2, -1))
+            context = context + phase(0.08) * 0.3 * torch.einsum(
+                "bkm,kmd->bkd", summary, bank
+            )
+        if a.graph != "off":
+            msg, edges = self.relations(flat, pool, context, hw, alive)
+            context = context + phase(0.18) * msg
+            r.update(edges)
+        if a.protos or a.graph != "off" or a.text:
+            loc = loc + 2 * phase(0.08) * torch.einsum(
                 "bkd,bdij->bkij", F.normalize(context, dim=-1), nz
             )
-            if self.freq:
-                bands = F.avg_pool2d(F.conv2d(gray, self.haar, stride=2), 2)
-                bands = (
-                    bands / (bands.square().mean((-1, -2), keepdim=True) + 1e-5).sqrt()
-                )
-                gates = self.gates(context).softmax(-1)
-                loc = loc + 0.2 * torch.einsum("bkq,bqij->bkij", gates, bands)
-                result["gates"] = gates
-            if self.use_kd:
-                result["kd"] = self.kd_map(z)
+        if a.frequency:
+            response, gates, bands = self.bands(z, context, loc)
+            loc = loc + phase(0.3) * 0.25 * response
+            r.update(gates=gates, bands=bands)
+        if self.use_kd:
+            r["kd"] = self.kd_map(z)
         local = up(loc, (h, w))
         support = support + local
-        logits = (
-            raw
-            + local
-            + F.logsigmoid(support)
-            + 0.5 * F.logsigmoid(presence[:, :, None, None])
-        )
-        logits = logits.masked_fill(~self.enabled[None, :, None, None], -1e4)
+        logits = raw + local
+        if a.presence:
+            logits = logits + phase(0.25) * (
+                F.logsigmoid(support) + F.logsigmoid(presence[:, :, None, None])
+            )
+        if a.decoder == "mask":
+            logits = F.logsigmoid(support)
+        disabled = ~alive[:, :, None, None]
+        logits = logits.masked_fill(disabled, -1e4)
         if self.codec is not None:
             coarse = F.avg_pool2d(logits.softmax(1), 4)
-            rec, commit, ids = self.codec(coarse)
-            logits = logits + 0.25 * up(rec - coarse, (h, w))
-            result.update(recon=rec, commit=commit, ids=ids, coarse=coarse)
-        frac = logits.softmax(1)
-        if "attention" not in result:
-            result["attention"] = loc.flatten(2).softmax(-1).view_as(loc)
-        result.update(
-            layers=frac * x,
+            rec, commit, ids, cont, quant = self.codec(coarse, a.vq == "hybrid")
+            delta = (
+                self.fuse(torch.cat([cont, quant], 2).flatten(0, 1))
+                .unflatten(0, (b, self.k))
+                .squeeze(2)
+            )
+            logits = logits + phase(0.5) * (
+                0.25 * up(rec - coarse, (h, w)) + 0.1 * up(delta, (h, w))
+            )
+            r.update(
+                recon=rec,
+                commit=commit,
+                ids=ids,
+                coarse=coarse,
+                latent=quant,
+                continuous=cont,
+            )
+        frac = logits.masked_fill(disabled, -1e4).softmax(1)
+        total = x
+        if a.decoder == "robust":
+            total = (x + 0.15 * self.correction(fine).tanh()).relu()
+        layers = (
+            frac * total if a.decoder != "direct" else raw.masked_fill(disabled, 0.0)
+        )
+        if a.decoder == "direct":
+            frac = layers / x.clamp_min(1e-4)
+        if a.deform:
+            r["flow"] = up(self.field(z).tanh(), (h, w)) * 0.06
+        r.update(
+            layers=layers,
             frac=frac,
             support=support,
             presence=presence,
-            log_scale=scale.clamp(-7, 1),
-            features=z,
+            null=1 - presence.sigmoid() * alive,
+            log_scale=scale.clamp(-5, 3),
+            pool=pool,
+            nodes=context,
+            attention=att.reshape_as(loc),
         )
-        return result
+        return r
 
 
 class ResidualDiffusion(nn.Module):
@@ -354,11 +447,11 @@ class ResidualDiffusion(nn.Module):
 
         def apply(delta):
             base = o["frac"]
-            sigma = o["log_scale"].exp()
+            sigma = o["log_scale"].exp() / x.clamp_min(0.01)
             gate = sigma / (sigma + 0.08)
-            candidate = (base + gate * up(delta, x.shape[-2:])).clamp_min(
-                0
-            ) * self.enabled[None, :, None, None]
+            candidate = (base + gate * up(delta, x.shape[-2:])).clamp_min(0) * o[
+                "alive"
+            ][:, :, None, None]
             den = candidate.sum(1, keepdim=True)
             candidate = torch.where(den > 1e-7, candidate / den.clamp_min(1e-7), base)
             return torch.lerp(base, candidate, self.mix) * x
